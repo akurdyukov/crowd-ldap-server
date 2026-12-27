@@ -54,6 +54,9 @@ The server reads two files from `etc` in its working directory. A Java system pr
 | `CROWD_APP_NAME` | `application.name` |
 | `CROWD_APP_PW` | `application.password` |
 
+`crowd.properties` can also set `http.timeout` (connecting, default 5000 ms) and `socket.timeout` (waiting for an
+answer, default 10000 ms).
+
 `crowd-ldap-server.properties` is the LDAP side:
 
 | Property | Description | Default |
@@ -84,9 +87,17 @@ Logs go to the console. Set `LOG_LEVEL=DEBUG` for more detail, or use your own L
 | Group base | `ou=groups,dc=crowd`, filter `(member=uid=<user>,ou=users,dc=crowd)` |
 | Only members of a group | `(&(uid=<user>)(memberOf=cn=<group>,ou=groups,dc=crowd))` |
 
-Start searches at the user or group base; searches from `dc=crowd` find nothing. Users can be found by `uid`, and
-groups by `member`. Conditions on attributes other than these and `memberOf` are ignored, except that a search by
-`gidNumber` finds no users.
+Only DNs of exactly that form can bind. Start searches at the user or group base; searches from `dc=crowd` find
+nothing.
+
+- **Users** are found by `uid`. Conditions on other attributes are ignored, unless the filter mentions `memberOf`:
+  then the whole filter has to match. A search by `gidNumber` finds no users.
+- **Groups** have to match the whole filter.
+- An `objectClass` the entry lacks, such as `posixAccount`, is ignored.
+- `memberOf` works with a complete group DN or `*`. Other forms, such as `(memberOf=cn=dev*)`, find nobody. So does
+  any `memberOf` condition while `emulate.ad.memberof` is off.
+
+If Crowd cannot be reached, searches fail with `unavailable` (52), and logins with `invalidCredentials` (49).
 
 ```sh
 ldapsearch -x -W -H ldap://localhost:10389 -D 'uid=jira,ou=users,dc=crowd' -b ou=users,dc=crowd uid=jira
@@ -112,6 +123,11 @@ mvn package -Pcrowd-next
 - Logs go only to the console, and `log4j.properties` is ignored.
 - Changes in Crowd appear after `cache.ttl.seconds`, without a restart.
 - `memberOf` conditions now also apply to searches below `ou=users,dc=crowd`. They used to be ignored there.
+- Bind DNs have to be `uid=<user>,ou=users,dc=crowd`. Any DN that began with the user name used to work.
+- Group searches apply the whole filter. They used to look only at `member`.
+- Searches fail while Crowd is unavailable. They used to find nothing.
+- Results are no longer cut off at 100 entries.
+- Nobody can change the server's own `ou=system` and `ou=schema` entries over LDAP.
 - The example that gave the group `x-dev` gid 27 is now commented out.
 
 ## Release

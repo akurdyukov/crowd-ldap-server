@@ -43,7 +43,7 @@ import org.apache.directory.server.core.partition.ldif.LdifPartition;
 import org.apache.directory.server.ldap.LdapServer;
 import org.apache.directory.server.ldap.handlers.extended.StartTlsHandler;
 import org.apache.directory.server.protocol.shared.transport.TcpTransport;
-import org.apache.directory.server.protocol.shared.transport.Transport;
+import org.apache.mina.filter.executor.ExecutorFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,6 +51,7 @@ import java.io.*;
 import java.text.MessageFormat;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * Main application taking care for setup and starting the embedded Apache Directory Server
@@ -176,11 +177,21 @@ public class CrowdLDAPServer {
      */
     static CrowdClient connectToCrowd(Properties crowdConfig) throws Exception {
         CrowdClient client = new RestCrowdClientFactory()
-                .newInstance(ClientPropertiesImpl.newInstanceFromProperties(crowdConfig));
+                .newInstance(ClientPropertiesImpl.newInstanceFromProperties(withTimeouts(crowdConfig)));
         client.testConnection();
         return client;
     }
 
+
+    /** Adds limits the configuration does not set, so that a hanging Crowd cannot hold requests for long. */
+    static Properties withTimeouts(Properties crowdConfig) {
+        Properties config = new Properties();
+        config.setProperty("http.timeout", "5000");
+        config.setProperty("socket.timeout", "10000");
+        config.setProperty("http.max.connections", String.valueOf(WORKER_THREADS));
+        config.putAll(crowdConfig);
+        return config;
+    }
 
     /**
      * initialize the schema manager and add the schema partition to diectory service
@@ -264,11 +275,25 @@ public class CrowdLDAPServer {
             }
         }
 
+        service.addFirst(new ReadOnlyInterceptor());
+        service.addFirst(new UnsupportedFilterInterceptor());
+
         // Add Crowd Partition
         addCrowdPartition();
 
         // And start the service
         service.startup();
+    }
+
+    /**
+     * Starts every worker at once. On its own, the pool adds one only if none looks idle when a request arrives,
+     * so in a burst most requests would queue behind the first few.
+     */
+    private static void startWorkers(TcpTransport transport) {
+        ExecutorFilter filter = (ExecutorFilter) transport.getAcceptor().getFilterChain().get("executor");
+        ThreadPoolExecutor workers = (ThreadPoolExecutor) filter.getExecutor();
+        workers.setCorePoolSize(WORKER_THREADS);
+        workers.prestartAllCoreThreads();
     }
 
     /**
@@ -278,7 +303,8 @@ public class CrowdLDAPServer {
      */
     public void start() throws Exception {
         server = new LdapServer();
-        Transport t = new TcpTransport(port());
+        TcpTransport t = new TcpTransport(port());
+        t.setNbThreads(WORKER_THREADS);
 
         // SSL Support
         boolean sslEnabled = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_SSLENABLE, "false"));
@@ -294,8 +320,11 @@ public class CrowdLDAPServer {
         }
 
         server.setTransports(t);
+        // By default, searches stop with an error after 100 entries.
+        server.setMaxSizeLimit(LdapServer.NO_SIZE_LIMIT);
         server.setDirectoryService(service);
         server.start();
+        startWorkers(t);
     }
 
     private int port() {
@@ -366,6 +395,9 @@ public class CrowdLDAPServer {
             System.exit(1);
         }
     }
+
+    /** Each request waits for Crowd in one of these. The ApacheDS default is 3. */
+    private static final int WORKER_THREADS = 64;
 
     private static final String CONFIG_KEY_PORT = "listener.port";
     private static final String CONFIG_KEY_SSLENABLE = "ssl.enabled";

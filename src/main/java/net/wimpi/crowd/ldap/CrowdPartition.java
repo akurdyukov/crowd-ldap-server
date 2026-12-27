@@ -1,6 +1,8 @@
 package net.wimpi.crowd.ldap;
 
 import com.atlassian.crowd.embedded.api.SearchRestriction;
+import com.atlassian.crowd.exception.GroupNotFoundException;
+import com.atlassian.crowd.exception.UserNotFoundException;
 import com.atlassian.crowd.model.group.Group;
 import com.atlassian.crowd.model.user.UserWithAttributes;
 import com.atlassian.crowd.search.query.entity.restriction.*;
@@ -12,12 +14,12 @@ import org.apache.directory.api.ldap.model.constants.SchemaConstants;
 import org.apache.directory.api.ldap.model.cursor.EmptyCursor;
 import org.apache.directory.api.ldap.model.cursor.ListCursor;
 import org.apache.directory.api.ldap.model.entry.DefaultEntry;
-import org.apache.directory.api.ldap.model.entry.Attribute;
 import org.apache.directory.api.ldap.model.entry.Entry;
-import org.apache.directory.api.ldap.model.entry.Value;
 import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.api.ldap.model.exception.LdapInvalidDnException;
+import org.apache.directory.api.ldap.model.exception.LdapServiceUnavailableException;
 import org.apache.directory.api.ldap.model.filter.ExprNode;
+import org.apache.directory.api.ldap.model.message.ResultCodeEnum;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.apache.directory.api.ldap.model.name.Rdn;
 import org.apache.directory.api.ldap.model.schema.SchemaManager;
@@ -66,7 +68,7 @@ public class CrowdPartition implements Partition {
 
     private String id;
     private AtomicBoolean initialized;
-    /** Users and groups loaded from Crowd, by normalized DN. */
+    /** Users and groups loaded from Crowd, by Crowd name. LDAP's own normalization treats some names as equal. */
     private final Cache<String, Entry> entryCache;
 
     private SchemaManager schemaManager;
@@ -255,16 +257,23 @@ public class CrowdPartition implements Partition {
         }
     }
 
+    private static LdapException unavailable(Exception cause) {
+        log.warn("Crowd request failed", cause);
+        return new LdapServiceUnavailableException(ResultCodeEnum.UNAVAILABLE, "Crowd is not available.");
+    }
+
+    /** Returns null if Crowd has no such user, and fails if Crowd cannot tell. */
     @Nullable
-    private Entry createUserEntry(Dn dn) {
-        Entry cached = entryCache.getIfPresent(dn.getNormName());
+    private Entry createUserEntry(Dn dn) throws LdapException {
+        String user = CrowdNames.nameOf(dn);
+        String cacheKey = "user/" + user;
+        Entry cached = entryCache.getIfPresent(cacheKey);
         if (cached != null) {
             return cached;
         }
 
         try {
             // 1. Obtain from Crowd
-            String user = CrowdNames.nameOf(dn);
             UserWithAttributes u = crowdClient.getUserWithAttributes(user);
             if (u == null) {
                 return null;
@@ -300,24 +309,31 @@ public class CrowdPartition implements Partition {
             }
 
             log.debug("Loaded {}", userEntry);
-            entryCache.put(dn.getNormName(), userEntry);
+            entryCache.put(cacheKey, userEntry);
             return userEntry;
-        } catch (Exception ex) {
-            log.debug("createUserEntry()", ex);
+        } catch (UserNotFoundException e) {
             return null;
+        } catch (LdapException e) {
+            log.warn("Cannot represent user {} in LDAP", user, e);
+            return null;
+        } catch (Exception e) {
+            throw unavailable(e);
         }
     }
 
+    /** Returns null if Crowd has no such group, and fails if Crowd cannot tell. */
     @Nullable
-    private Entry createGroupEntry(Dn dn) {
-        Entry cached = entryCache.getIfPresent(dn.getNormName());
+    private Entry createGroupEntry(Dn dn) throws LdapException {
+        String group = CrowdNames.nameOf(dn);
+        // Groups can be looked up by uid and, as in memberOf, by cn. The entry repeats the DN that was asked for.
+        String cacheKey = "group/" + dn.getRdn().getNormType() + "/" + group;
+        Entry cached = entryCache.getIfPresent(cacheKey);
         if (cached != null) {
             return cached;
         }
 
         try {
             // 1. Obtain from crowd
-            String group = CrowdNames.nameOf(dn);
             Group g = crowdClient.getGroup(group);
 
             // 2. Create entry
@@ -330,18 +346,21 @@ public class CrowdPartition implements Partition {
                 groupEntry.add(SchemaConstants.MEMBER_AT, names.user(user).getName());
             }
 
-            entryCache.put(dn.getNormName(), groupEntry);
+            entryCache.put(cacheKey, groupEntry);
             return groupEntry;
-        } catch (Exception ex) {
-            log.debug("createGroupEntry()", ex);
+        } catch (GroupNotFoundException e) {
             return null;
+        } catch (LdapException e) {
+            log.warn("Cannot represent group {} in LDAP", group, e);
+            return null;
+        } catch (Exception e) {
+            throw unavailable(e);
         }
     }
 
-
     /** Finds the entry with the given DN, loading it from Crowd if needed. Returns null if there is none. */
     @Nullable
-    private Entry resolve(Dn requested) throws LdapInvalidDnException {
+    private Entry resolve(Dn requested) throws LdapException {
         Dn dn = requested.isSchemaAware() ? requested : new Dn(schemaManager, requested);
         if (isCrowd(dn)) {
             return crowdEntry;
@@ -352,10 +371,10 @@ public class CrowdPartition implements Partition {
         if (isCrowdUsers(dn)) {
             return crowdUsersEntry;
         }
-        if (dn.size() == 3 && isCrowdUsers(dn.getParent())) {
+        if (names.userOf(dn).isPresent()) {
             return createUserEntry(dn);
         }
-        if (dn.size() == 3 && isCrowdGroups(dn.getParent())) {
+        if (dn.size() == 3 && dn.getRdn().size() == 1 && isCrowdGroups(dn.getParent())) {
             return createGroupEntry(dn);
         }
         return null;
@@ -378,29 +397,25 @@ public class CrowdPartition implements Partition {
     }
 
     private EntryFilteringCursor findObject(SearchOperationContext ctx, ExprNode filter) throws LdapException {
-        Entry entry = resolve(ctx.getDn());
-        if (entry == null || excludesByMemberOf(filter, entry)) {
+        Dn dn = ctx.getDn();
+        Entry entry = resolve(dn);
+        if (entry == null) {
             return results(ctx, List.of());
         }
-        return results(ctx, List.of(entry));
+        boolean isGroup = dn.size() == 3 && isCrowdGroups(entry.getDn().getParent());
+        boolean matches = isGroup ? filters.matches(filter, entry) : userMatches(filter, entry);
+        return results(ctx, matches ? List.of(entry) : List.of());
     }
 
-    private boolean excludesByMemberOf(ExprNode filter, Entry entry) {
-        Set<Dn> groups = new HashSet<>();
-        Attribute memberOf = emulateADmemberOf ? entry.get(MEMBER_OF) : null;
-        if (memberOf != null) {
-            for (Value value : memberOf) {
-                try {
-                    groups.add(new Dn(schemaManager, value.getString()));
-                } catch (LdapInvalidDnException e) {
-                    log.warn("Ignoring invalid group {} of {}", value, entry.getDn(), e);
-                }
-            }
-        }
-        return filters.excludesByMemberOf(filter, groups);
+    /**
+     * Without a {@code memberOf} condition, only the {@code uid} counts: existing clients also send
+     * conditions on attributes that Crowd users do not have.
+     */
+    private boolean userMatches(ExprNode filter, Entry user) {
+        return !SearchFilters.mentionsMemberOf(filter) || filters.matches(filter, user);
     }
 
-    private EntryFilteringCursor findOneLevel(SearchOperationContext ctx) {
+    private EntryFilteringCursor findOneLevel(SearchOperationContext ctx) throws LdapException {
         Dn dn = ctx.getDn();
         try {
             if (isCrowdGroups(dn)) {
@@ -409,8 +424,10 @@ public class CrowdPartition implements Partition {
             if (isCrowdUsers(dn)) {
                 return results(ctx, findUsers(ctx.getFilter()));
             }
-        } catch (Exception ex) {
-            log.error("Search below {} failed", dn, ex);
+        } catch (LdapException e) {
+            throw e;
+        } catch (Exception e) {
+            throw unavailable(e);
         }
         // Searches from dc=crowd itself also find nothing. ApacheDS looks there at startup for entries
         // with administrative roles, and must not be given ordinary ones.
@@ -422,8 +439,19 @@ public class CrowdPartition implements Partition {
         Optional<String> member = SearchFilters.requestedValue(filter, SchemaConstants.MEMBER_AT_OID)
                 .filter(value -> !"*".equals(value));
         if (member.isPresent()) {
-            String user = CrowdNames.nameOf(new Dn(schemaManager, member.get()));
-            groups = crowdClient.getGroupsForUser(user, 0, Integer.MAX_VALUE).stream().map(Group::getName).toList();
+            if (!Dn.isValid(member.get())) {
+                return List.of();
+            }
+            Optional<String> user = names.userOf(new Dn(schemaManager, member.get()));
+            if (user.isEmpty()) {
+                return List.of();
+            }
+            try {
+                groups = crowdClient.getGroupsForUser(user.get(), 0, Integer.MAX_VALUE).stream()
+                        .map(Group::getName).toList();
+            } catch (UserNotFoundException e) {
+                return List.of();
+            }
         } else {
             groups = crowdClient.searchGroupNames(NullRestrictionImpl.INSTANCE, 0, Integer.MAX_VALUE);
         }
@@ -431,7 +459,7 @@ public class CrowdPartition implements Partition {
         List<Entry> entries = new ArrayList<>();
         for (String group : groups) {
             Entry entry = createGroupEntry(names.group(group));
-            if (entry != null) {
+            if (entry != null && filters.matches(filter, entry)) {
                 entries.add(entry);
             }
         }
@@ -455,14 +483,14 @@ public class CrowdPartition implements Partition {
         List<Entry> entries = new ArrayList<>();
         for (String user : crowdClient.searchUserNames(restriction, 0, Integer.MAX_VALUE)) {
             Entry entry = createUserEntry(names.user(user));
-            if (entry != null && !excludesByMemberOf(filter, entry)) {
+            if (entry != null && userMatches(filter, entry)) {
                 entries.add(entry);
             }
         }
         return entries;
     }
 
-    private EntryFilteringCursor findSubTree(SearchOperationContext ctx) {
+    private EntryFilteringCursor findSubTree(SearchOperationContext ctx) throws LdapException {
         Dn dn = ctx.getDn();
 
         log.debug("findSubTree()::dn={}", dn.getName());

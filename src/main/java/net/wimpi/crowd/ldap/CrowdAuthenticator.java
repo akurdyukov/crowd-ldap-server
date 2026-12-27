@@ -35,7 +35,9 @@ public class CrowdAuthenticator extends AbstractAuthenticator {
 
     @Override
     public LdapPrincipal authenticate(BindOperationContext ctx) throws LdapException {
-        String user = CrowdNames.nameOf(ctx.getDn());
+        // Other DNs, such as uid=admin,ou=system, mean something else to ApacheDS and must not become its principal.
+        String user = new CrowdNames(service.getSchemaManager()).userOf(ctx.getDn())
+                .orElseThrow(() -> new LdapAuthenticationException("Not a user: " + ctx.getDn()));
         String password = new String(ctx.getCredentials(), StandardCharsets.UTF_8);
 
         try {
