@@ -1,13 +1,4 @@
 @echo off
-set JAR=lib\crowd-ldap-server-2.0.1-SNAPSHOT.jar
-set CLASSPATH=etc
-rem Apache DS Settings
-set FIXADS="-Duser.language=en -Duser.country=US"
-
-rem SSL Debugging
-rem set DEBUG_SSL="-Djavax.net.debug=ssl"
-set DEBUG_SSL=
-
-rem Run Server
-java.exe %FIXADS% %DEBUG_SSL% -Djava.awt.headless=true -cp %classpath% -jar %JAR% %*
-
+rem Starts the server from the project folder. Build it first with: mvn package
+cd /d "%~dp0"
+java.exe -Duser.language=en -Duser.country=US %JAVA_OPTS% -jar target\crowd-ldap-server.jar

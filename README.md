@@ -1,109 +1,139 @@
 # Crowd LDAP Server
 
-Implementation of an LDAP server that delegates authentication to an Atlassian Crowd installation
-using the Crowd REST API. 
+An LDAP server that checks passwords and looks up users and groups in Atlassian Crowd, through the Crowd REST API.
+It lets devices and applications that only speak LDAP use Crowd accounts. It is read-only and built on
+[Apache Directory Server](https://directory.apache.org/apacheds/) 2.0.
 
-This service allows your favourite SSO authentication source to be used from many legacy devices, appliances and systems.
+## Run with Docker
 
-The LDAP implementation is based on the Apache Directory Server v1.5.7,  which is distributed under the Apache v2.0 License.
-
-## Configuration
-
-Crowd-LDAP-Server searcher for file `crowd-ldap-server.properties` in `etc` directory relative to current working directory.
-See example in the distro.
-
-Available properties:
-
-| Name                        | Description | Default |
-|-----------------------------| ------------|---------|
-| `listener.port`             | Port the server listens to | 10389 |
-| `ssl.enabled`               | LDAPS enabled? | false |
-| `ssl.keystore`              | Path to keystore file | `etc/crowd-ldap-server.keystore` |
-| `ssl.certificate.password`  | Certificate password | `changeit` |
-| `emulate.ad.memberof`       | emulate ActiveDirectory | false |
-| `emulate.ad.include.nested` | emulate nested groups for ActiveDirectory | false |
-| `map.member.cn`             | | |
-| `map.member.ou`             | | |
-| `map.member.dc`             | | |
-| `map.member.gid`            | | |
-
-## Reference
-
-* fork from [dwimberger/crowd-ldap-server](https://github.com/dwimberger/crowd-ldap-server)
-* used for [Gerrit](http://wiki.li3huo.com/Gerrit) LDAP
-
-## Build
-
-```
-	mvn package
+```sh
+docker run -p 389:10389 \
+  -e CROWD_URL=https://crowd.example.com/crowd/ \
+  -e CROWD_APP_URL=https://crowd.example.com/crowd/console/ \
+  -e CROWD_APP_NAME=ldap \
+  -e CROWD_APP_PW=<application password> \
+  ghcr.io/akurdyukov/crowd-ldap-server:latest
 ```
 
-## Configuration
+| Tag | Content |
+|---|---|
+| `latest`, `3.0`, `3.0.0` | Releases |
+| `edge`, `sha-<commit>` | The current `master` branch |
 
-### Crowd Server
+To change other settings, mount your own copy of [`etc`](etc) at `/app/etc`. The container runs as user 10001, which
+must be able to read those files.
+
+## Run from source
+
+You need Java 21 and Maven 3.9 or newer.
+
+```sh
+mvn package
+./run.sh
+```
+
+## Set up Crowd
+
+Add a generic application in Crowd, give it a password, and allow the address the LDAP server connects from.
 
 ![Password](doc/Password.png)
 
 ![Addresses](doc/Remote_Addresses.png)
 
-### Crowd LDAP Server
-vi etc/crowd.properties
+## Configuration
 
-	#Crowd Server Configuration
-	session.lastvalidation=session.lastvalidation
-	session.isauthenticated=session.isauthenticated
-	application.password=<crowd application password>
-	application.name=crowd-openid-server
-	session.validationinterval=0
-	crowd.server.url=http://127.0.0.1/crowd/services/
-	session.tokenkey=session.tokenkey
-	application.login.url=http://127.0.0.1/crowd/console/
+The server reads two files from `etc` in its working directory. A Java system property with the same name
+(`-Dlistener.port=1389`) overrides either file.
 
+`crowd.properties` is the connection to Crowd. These environment variables override it:
 
-## Run
+| Variable | Property |
+|---|---|
+| `CROWD_URL` | `crowd.server.url` |
+| `CROWD_APP_URL` | `application.login.url` |
+| `CROWD_APP_NAME` | `application.name` |
+| `CROWD_APP_PW` | `application.password` |
 
-	./run
+`crowd.properties` can also set `http.timeout` (connecting, default 5000 ms) and `socket.timeout` (waiting for an
+answer, default 10000 ms).
 
-## Test
+`crowd-ldap-server.properties` is the LDAP side:
 
-	➜  crowd-ldap-server git:(master) ldapsearch -x -D 'uid=jira,ou=users,dc=crowd' -W -H ldap://localhost:10389 -b ou=users,dc=crowd uid=jira
-	ldap_initialize( ldap://localhost:10389/??base )
-	Enter LDAP Password: 
-	filter: uid=jira
-	requesting: All userApplication attributes
-	# extended LDIF
-	#
-	# LDAPv3
-	# base <ou=users,dc=crowd> with scope subtree
-	# filter: uid=jira
-	# requesting: ALL
-	#
+| Property | Description | Default |
+|---|---|---|
+| `listener.port` | Port to listen on | `10389` |
+| `ssl.enabled` | Serve LDAPS on that port instead of LDAP | `false` |
+| `ssl.keystore` | Keystore file | `etc/crowd-ldap-server.keystore` |
+| `ssl.certificate.password` | Keystore password | `changeit` |
+| `cache.ttl.seconds` | How long users and groups are remembered; `0` turns this off | `60` |
+| `emulate.ad.memberof` | Give users a `memberOf` attribute, as Active Directory does | `false` |
+| `emulate.ad.include.nested` | Include nested groups in `memberOf` | `false` |
+| `map.member.cn`, `map.member.ou`, `map.member.dc` | The group, as in `cn=<cn>,ou=<ou>,dc=<dc>`, whose members get the gid below. Needs `emulate.ad.memberof` | |
+| `map.member.gid` | `gidNumber` for members of that group who have none in Crowd | |
 
-	# jira, users, crowd
-	dn: dn=jira,ou=users,dc=crowd
-	uid: jira
-	sn: jira
-	mail: jira@...
+The `etc` files in this repository and in the image turn both `emulate` settings on.
 
-	➜  crowd-ldap-server git:(master) ✗ ldapsearch -x -D "uid=jira,ou=users,dc=crowd" -W -H ldap://localhost:10389 -b 'ou=users,dc=crowd' '(uid=liyan)' uid displayName mail cn
-	Enter LDAP Password: 
-	# extended LDIF
-	#
-	# LDAPv3
-	# base <ou=users,dc=crowd> with scope subtree
-	# filter: (uid=liyan)
-	# requesting: uid displayName mail cn 
-	#
+`makeKeyStore.sh` creates a keystore for LDAPS.
 
-	# liyan, users, crowd
-	dn: dn=liyan,ou=users,dc=crowd
-	uid: liyan
-	mail: liyan@facebook.com
-	cn:: 5p2OIOeEsQ==
+Logs go to the console. Set `LOG_LEVEL=DEBUG` for more detail, or use your own Logback file with
+`-Dlogback.configurationFile=`. In Docker, pass Java options through `JAVA_TOOL_OPTIONS`.
 
-	# search result
-	search: 2
-	result: 0 Success
+## Use it from a client
 
-	# numResponses: 2
-	# numEntries: 1
+| Setting | Value |
+|---|---|
+| Bind DN | `uid=<user>,ou=users,dc=crowd` |
+| User base | `ou=users,dc=crowd`, filter `(uid=<user>)` |
+| Group base | `ou=groups,dc=crowd`, filter `(member=uid=<user>,ou=users,dc=crowd)` |
+| Only members of a group | `(&(uid=<user>)(memberOf=cn=<group>,ou=groups,dc=crowd))` |
+
+Only DNs of exactly that form can bind. Start searches at the user or group base; searches from `dc=crowd` find
+nothing.
+
+- **Users** are found by `uid`. Conditions on other attributes are ignored, unless the filter mentions `memberOf`:
+  then the whole filter has to match. A search by `gidNumber` finds no users.
+- **Groups** have to match the whole filter.
+- An `objectClass` the entry lacks, such as `posixAccount`, is ignored.
+- `memberOf` works with a complete group DN or `*`. Other forms, such as `(memberOf=cn=dev*)`, find nobody. So does
+  any `memberOf` condition while `emulate.ad.memberof` is off.
+
+If Crowd cannot be reached, searches fail with `unavailable` (52), and logins with `invalidCredentials` (49).
+
+```sh
+ldapsearch -x -W -H ldap://localhost:10389 -D 'uid=jira,ou=users,dc=crowd' -b ou=users,dc=crowd uid=jira
+```
+
+`testAuth.sh <user> <group>` does this for a user and a group.
+
+## Crowd versions
+
+The default build uses the Crowd 5.2 client. The `crowd-next` profile uses the Crowd 8 client, which needs Java 25:
+
+```sh
+mvn package -Pcrowd-next
+```
+
+## Upgrading from 2.x
+
+- Java 21 is required.
+- The container listens on 10389, not 389, and does not run as root.
+- Its configuration moved from `/etc` to `/app/etc`.
+- The image has no default Crowd address or password.
+- The server exits if it cannot reach Crowd at startup.
+- Logs go only to the console, and `log4j.properties` is ignored.
+- Changes in Crowd appear after `cache.ttl.seconds`, without a restart.
+- `memberOf` conditions now also apply to searches below `ou=users,dc=crowd`. They used to be ignored there.
+- Bind DNs have to be `uid=<user>,ou=users,dc=crowd`. Any DN that began with the user name used to work.
+- Group searches apply the whole filter. They used to look only at `member`.
+- Searches fail while Crowd is unavailable. They used to find nothing.
+- Results are no longer cut off at 100 entries.
+- Nobody can change the server's own `ou=system` and `ou=schema` entries over LDAP.
+- The example that gave the group `x-dev` gid 27 is now commented out.
+
+## Release
+
+Set the version in `pom.xml`, then push a tag such as `v3.0.0`. GitHub Actions tests it and publishes the image.
+
+## Origin
+
+A fork of [dwimberger/crowd-ldap-server](https://github.com/dwimberger/crowd-ldap-server).

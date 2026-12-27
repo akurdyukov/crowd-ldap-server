@@ -1,0 +1,9 @@
+.git
+.github
+.superpowers
+target
+work
+log
+doc
+docs
+**/*.keystore

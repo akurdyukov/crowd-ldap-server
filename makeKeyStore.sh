@@ -1,2 +1,2 @@
 #!/bin/bash
-keytool -genkey -v -keystore etc/crowd-ldap-server.keystore
+keytool -genkeypair -keyalg RSA -v -keystore etc/crowd-ldap-server.keystore
