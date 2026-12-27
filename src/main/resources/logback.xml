@@ -1,0 +1,15 @@
+<configuration>
+    <!-- Replace this file with -Dlogback.configurationFile=/path/to/your.xml -->
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>[%d{HH:mm:ss}] %p [%c] - %m%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="org.apache.directory" level="WARN"/>
+    <logger name="org.apache.mina" level="WARN"/>
+
+    <root level="${LOG_LEVEL:-INFO}">
+        <appender-ref ref="STDOUT"/>
+    </root>
+</configuration>

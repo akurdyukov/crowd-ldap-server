@@ -43,18 +43,19 @@ import org.apache.directory.server.core.partition.ldif.LdifPartition;
 import org.apache.directory.server.ldap.LdapServer;
 import org.apache.directory.server.ldap.handlers.extended.StartTlsHandler;
 import org.apache.directory.server.protocol.shared.transport.TcpTransport;
-import org.apache.directory.server.protocol.shared.transport.Transport;
-import org.apache.log4j.PropertyConfigurator;
+import org.apache.mina.filter.executor.ExecutorFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.text.MessageFormat;
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * Main application taking care for setup and starting the embedded Apache Directory Server
- * (version 1.5.7).
+ * in front of Atlassian Crowd.
  * <p/>
  * This code is partially derived from the embedded ApacheDS sample code.
  *
@@ -65,62 +66,48 @@ public class CrowdLDAPServer {
     private static final Logger log = LoggerFactory.getLogger(CrowdLDAPServer.class);
 
     // Server Configuration
-    private Properties serverConfig;
+    private final Properties serverConfig;
+    private final CrowdClient crowdClient;
     // Directory Service
     private DirectoryService service;
-    // Crowd Configuration
-    private Properties crowdConfig;
-    private CrowdClient crowdClient;
+    private LdapServer server;
     // AD memberOf Emulation
-    private boolean emulateADmemberOf = false;
-    private boolean includeNested = false;
+    private final boolean emulateADmemberOf;
+    private final boolean includeNested;
 
-    private String gidCn;
-    private String gidOu;
-    private String gidDc;
-    private Integer gid;
+    private final String gidCn;
+    private final String gidOu;
+    private final String gidDc;
+    private final Integer gid;
+    private final Duration cacheTtl;
 
-    private File workDir = null;
+    private final File workDir;
 
     /**
-     * Creates a new instance of the  CrowdLDAPServer.
-     * Loads the configuration and prepares the Crowd Client side.
+     * Creates a new instance of the CrowdLDAPServer and prepares its directory service.
      *
      * @param workDir      the working directory.
-     * @param confDir      the configuration directory.
      * @param serverConfig server configuration as properties.
-     * @throws Exception if configuration loading or crowd client setup did not work.
+     * @param crowdClient  the client for the Crowd server that holds users and groups.
+     * @throws Exception if the directory service cannot be set up.
      */
-    public CrowdLDAPServer(File workDir, File confDir, Properties serverConfig) throws Exception {
+    public CrowdLDAPServer(File workDir, Properties serverConfig, CrowdClient crowdClient) throws Exception {
         this.workDir = workDir;
+        this.serverConfig = serverConfig;
+        this.crowdClient = crowdClient;
 
-        try {
-            this.serverConfig = serverConfig;
-            emulateADmemberOf = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_EMULATE_MEMBEROF, "false"));
-            includeNested = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_INCLUDE_NESTED, "false"));
+        emulateADmemberOf = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_EMULATE_MEMBEROF, "false"));
+        includeNested = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_INCLUDE_NESTED, "false"));
 
-            String gidString = serverConfig.getProperty(MEMBER_OF_GID, null);
-            if (gidString != null) {
-                gid = Integer.parseInt(gidString);
-            }
-            gidCn = serverConfig.getProperty(MEMBER_OF_GID_CN, "false");
-            gidDc = serverConfig.getProperty(MEMBER_OF_GID_DC, "false");
-            gidOu = serverConfig.getProperty(MEMBER_OF_GID_OU, "false");
+        String gidString = serverConfig.getProperty(MEMBER_OF_GID);
+        gid = gidString == null ? null : Integer.valueOf(gidString.trim());
+        gidCn = serverConfig.getProperty(MEMBER_OF_GID_CN, "false");
+        gidDc = serverConfig.getProperty(MEMBER_OF_GID_DC, "false");
+        gidOu = serverConfig.getProperty(MEMBER_OF_GID_OU, "false");
 
-            log.debug("Loading configuration.");
-            crowdConfig = new Properties();
-            File f = new File(confDir, "crowd.properties");
-            crowdConfig.load(new FileReader(f));
-            // System properties can override
-            crowdConfig.putAll(System.getProperties());
-            initCrowdClient();
-        } catch (Exception ex) {
-            log.error("CrowdLDAPServer(File,File)", ex);
-        }
+        cacheTtl = Duration.ofSeconds(Long.parseLong(serverConfig.getProperty(CONFIG_KEY_CACHE_TTL, "60").trim()));
 
-
-        this.createNewLoaders();
-
+        createNewLoaders();
         initDirectoryService();
     }
 
@@ -184,19 +171,27 @@ public class CrowdLDAPServer {
 
 
     /**
-     * Initializes the Crowd client side.
+     * Creates the Crowd client and checks that it can reach the server.
      *
      * @throws Exception if initialization fails.
      */
-    private void initCrowdClient() throws Exception {
-        // Prepare Crowd access
-        ClientPropertiesImpl crowdClientProperties = ClientPropertiesImpl.newInstanceFromProperties(crowdConfig);
-
-        // Create Crowd Client
-        crowdClient = new RestCrowdClientFactory().newInstance(crowdClientProperties);
-        crowdClient.testConnection();
+    static CrowdClient connectToCrowd(Properties crowdConfig) throws Exception {
+        CrowdClient client = new RestCrowdClientFactory()
+                .newInstance(ClientPropertiesImpl.newInstanceFromProperties(withTimeouts(crowdConfig)));
+        client.testConnection();
+        return client;
     }
 
+
+    /** Adds limits the configuration does not set, so that a hanging Crowd cannot hold requests for long. */
+    static Properties withTimeouts(Properties crowdConfig) {
+        Properties config = new Properties();
+        config.setProperty("http.timeout", "5000");
+        config.setProperty("socket.timeout", "10000");
+        config.setProperty("http.max.connections", String.valueOf(WORKER_THREADS));
+        config.putAll(crowdConfig);
+        return config;
+    }
 
     /**
      * initialize the schema manager and add the schema partition to diectory service
@@ -280,6 +275,9 @@ public class CrowdLDAPServer {
             }
         }
 
+        service.addFirst(new ReadOnlyInterceptor());
+        service.addFirst(new UnsupportedFilterInterceptor());
+
         // Add Crowd Partition
         addCrowdPartition();
 
@@ -288,15 +286,25 @@ public class CrowdLDAPServer {
     }
 
     /**
+     * Starts every worker at once. On its own, the pool adds one only if none looks idle when a request arrives,
+     * so in a burst most requests would queue behind the first few.
+     */
+    private static void startWorkers(TcpTransport transport) {
+        ExecutorFilter filter = (ExecutorFilter) transport.getAcceptor().getFilterChain().get("executor");
+        ThreadPoolExecutor workers = (ThreadPoolExecutor) filter.getExecutor();
+        workers.setCorePoolSize(WORKER_THREADS);
+        workers.prestartAllCoreThreads();
+    }
+
+    /**
      * Starts the LdapServer
      *
      * @throws Exception if starting the LDAP server does not work.
      */
-    private void startServer() throws Exception {
-        LdapServer server = new LdapServer();
-        int serverPort = Integer.parseInt(serverConfig.getProperty(CONFIG_KEY_PORT, "10389"));
-
-        Transport t = new TcpTransport(serverPort);
+    public void start() throws Exception {
+        server = new LdapServer();
+        TcpTransport t = new TcpTransport(port());
+        t.setNbThreads(WORKER_THREADS);
 
         // SSL Support
         boolean sslEnabled = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_SSLENABLE, "false"));
@@ -312,8 +320,27 @@ public class CrowdLDAPServer {
         }
 
         server.setTransports(t);
+        // By default, searches stop with an error after 100 entries.
+        server.setMaxSizeLimit(LdapServer.NO_SIZE_LIMIT);
         server.setDirectoryService(service);
         server.start();
+        startWorkers(t);
+    }
+
+    private int port() {
+        return Integer.parseInt(serverConfig.getProperty(CONFIG_KEY_PORT, "10389").trim());
+    }
+
+    /**
+     * Stops the listener and the directory service.
+     *
+     * @throws Exception if the directory service does not shut down cleanly.
+     */
+    public void stop() throws Exception {
+        if (server != null) {
+            server.stop();
+        }
+        service.shutdown();
     }
 
 
@@ -324,7 +351,7 @@ public class CrowdLDAPServer {
      */
     private void addCrowdPartition() throws Exception {
         CrowdPartition partition = new CrowdPartition(crowdClient, emulateADmemberOf, includeNested,
-                gidCn, gidDc, gidOu, gid);
+                gidCn, gidDc, gidOu, gid, cacheTtl);
         partition.setId("crowd");
         partition.setSchemaManager(service.getSchemaManager());
         partition.initialize();
@@ -339,50 +366,46 @@ public class CrowdLDAPServer {
     public static void main(String[] args) {
         try {
             File confDir = new File("etc");
-
-            // Configure Logging
-            Properties logConfig = new Properties();
-            File f1 = new File(confDir, "log4j.properties");
-            logConfig.load(new FileReader(f1));
-            PropertyConfigurator.configure(logConfig);
-
             log.info("Configuration directory: {}", confDir.getAbsolutePath());
+            Properties serverConfig = ServerConfig.load(
+                    new File(confDir, "crowd-ldap-server.properties"), System.getenv(), System.getProperties());
+            Properties crowdConfig = ServerConfig.load(
+                    new File(confDir, "crowd.properties"), System.getenv(), System.getProperties());
 
-            // Server Configuration
-            Properties serverConfig = new Properties();
-            File f2 = new File(confDir, "crowd-ldap-server.properties");
-            serverConfig.load(new FileReader(f2));
-            // System properties can override
-            serverConfig.putAll(System.getProperties());
-            log.info("Starting up CrowdLDAP Server");
+            CrowdClient crowdClient = connectToCrowd(crowdConfig);
+
+            // Emptied, not recreated: the server may own this directory but not its parent.
             File workDir = new File("work");
-            if (workDir.exists()) {
-                FileUtils.deleteDirectory(workDir);
-            }
-
-            if (!workDir.mkdirs()) {
-                log.error("Cannot create working directory");
-            }
-
+            FileUtils.forceMkdir(workDir);
+            FileUtils.cleanDirectory(workDir);
             log.info("Working directory: {}", workDir.getAbsolutePath());
 
-            // Create the server
-            CrowdLDAPServer clds = new CrowdLDAPServer(workDir, confDir, serverConfig);
-
-            // Start the server
-            clds.startServer();
-            log.info("Starting directory listener...");
+            CrowdLDAPServer server = new CrowdLDAPServer(workDir, serverConfig, crowdClient);
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    server.stop();
+                } catch (Exception e) {
+                    log.error("Shutdown failed", e);
+                }
+            }, "shutdown"));
+            server.start();
+            log.info("Listening for LDAP connections on port {}", server.port());
         } catch (Exception e) {
-            log.error("main()", e);
+            log.error("Startup failed", e);
+            System.exit(1);
         }
     }
 
+    /** Each request waits for Crowd in one of these. The ApacheDS default is 3. */
+    private static final int WORKER_THREADS = 64;
 
     private static final String CONFIG_KEY_PORT = "listener.port";
     private static final String CONFIG_KEY_SSLENABLE = "ssl.enabled";
 
     private static final String CONFIG_KEY_KEYSTORE = "ssl.keystore";
     private static final String CONFIG_KEY_CERTIFICATEPASSWD = "ssl.certificate.password";
+
+    private static final String CONFIG_KEY_CACHE_TTL = "cache.ttl.seconds";
 
     private static final String CONFIG_KEY_EMULATE_MEMBEROF = "emulate.ad.memberof";
     private static final String CONFIG_KEY_INCLUDE_NESTED = "emulate.ad.include.nested";

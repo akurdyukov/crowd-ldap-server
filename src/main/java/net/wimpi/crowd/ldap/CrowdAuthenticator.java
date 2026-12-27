@@ -1,9 +1,11 @@
 package net.wimpi.crowd.ldap;
 
-import com.atlassian.crowd.model.user.User;
+import com.atlassian.crowd.exception.ApplicationPermissionException;
+import com.atlassian.crowd.exception.OperationFailedException;
 import com.atlassian.crowd.service.client.CrowdClient;
 import org.apache.directory.api.ldap.model.constants.AuthenticationLevel;
-import org.apache.directory.api.ldap.model.name.Dn;
+import org.apache.directory.api.ldap.model.exception.LdapAuthenticationException;
+import org.apache.directory.api.ldap.model.exception.LdapException;
 import org.apache.directory.server.core.api.DirectoryService;
 import org.apache.directory.server.core.api.LdapPrincipal;
 import org.apache.directory.server.core.api.interceptor.context.BindOperationContext;
@@ -11,43 +13,43 @@ import org.apache.directory.server.core.authn.AbstractAuthenticator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.text.MessageFormat;import java.util.ResourceBundle;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Implements {@class AbstractAuthenticator} to authenticate against using
- * a CrowdClient.
+ * Implements an Authenticator that uses the Crowd Client to authenticate a user.
  *
- * @author Dieter Wimberger (dieter at wimpi dot net)
+ * @author Dieter Wimberger
  */
 public class CrowdAuthenticator extends AbstractAuthenticator {
-  private static final Logger log = LoggerFactory.getLogger(CrowdAuthenticator.class);
 
-  private CrowdClient m_CrowdClient;
-  private DirectoryService service;
+    private static final Logger log = LoggerFactory.getLogger(CrowdAuthenticator.class);
 
-  public CrowdAuthenticator(CrowdClient client, DirectoryService service) {
-    super(AuthenticationLevel.SIMPLE);
-    m_CrowdClient = client;
-    this.service = service;
-  }//constructor
+    private final CrowdClient crowdClient;
+    private final DirectoryService service;
 
-  public LdapPrincipal authenticate(BindOperationContext ctx) throws Exception {
-    String user = ctx.getDn().getRdn(0).getNormValue();
-    String pass = new String(ctx.getCredentials(),"utf-8");
-
-    try {
-      User u = m_CrowdClient.authenticateUser(user, pass);
-      if(u == null) {
-        log.debug("CrowdAuthenticator() :: Authentication failed ()::Authentication failed");
-        throw new javax.naming.AuthenticationException("Invalid credentials for user: " + user);
-      } else {
-        log.debug(MessageFormat.format("CrowdAuthenticator() :: User={0}", u.toString()));
-        return new LdapPrincipal(this.service.getSchemaManager(), ctx.getDn(), AuthenticationLevel.SIMPLE);
-      }
-    } catch (Exception ex) {
-      log.debug("CrowdAuthenticator() :: Authentication failed()::Authentication failed: ", ex);
-      throw new javax.naming.NamingException("Unable to perform authentication: " + ex);
+    public CrowdAuthenticator(CrowdClient client, DirectoryService service) {
+        super(AuthenticationLevel.SIMPLE);
+        this.crowdClient = client;
+        this.service = service;
     }
-  }//authenticate
 
-}//class CrowdAuthenticator
+    @Override
+    public LdapPrincipal authenticate(BindOperationContext ctx) throws LdapException {
+        // Other DNs, such as uid=admin,ou=system, mean something else to ApacheDS and must not become its principal.
+        String user = new CrowdNames(service.getSchemaManager()).userOf(ctx.getDn())
+                .orElseThrow(() -> new LdapAuthenticationException("Not a user: " + ctx.getDn()));
+        String password = new String(ctx.getCredentials(), StandardCharsets.UTF_8);
+
+        try {
+            if (crowdClient.authenticateUser(user, password) != null) {
+                log.debug("Authenticated {}", user);
+                return new LdapPrincipal(service.getSchemaManager(), ctx.getDn(), AuthenticationLevel.SIMPLE);
+            }
+        } catch (OperationFailedException | ApplicationPermissionException e) {
+            log.warn("Crowd could not check the password of {}", user, e);
+        } catch (Exception e) {
+            log.debug("Crowd refused {}", user, e);
+        }
+        throw new LdapAuthenticationException("Cannot authenticate user " + user);
+    }
+}
