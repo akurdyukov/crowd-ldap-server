@@ -49,6 +49,10 @@ class LdapTestServer implements AutoCloseable {
         return new LDAPConnection(options, "127.0.0.1", port);
     }
 
+    int port() {
+        return port;
+    }
+
     LDAPConnection bindAs(String user, String password) throws LDAPException {
         LDAPConnection connection = connect();
         try {

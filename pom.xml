@@ -14,6 +14,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>21</maven.compiler.release>
+        <java.minimum>21</java.minimum>
 
         <!-- The Crowd client follows the deployed Crowd server. Crowd 5.x clients need JAXB 2.3
              (javax.xml.bind), 6.x and later need JAXB 4 (jakarta.xml.bind): change both together. -->
@@ -165,7 +166,7 @@
                         <configuration>
                             <rules>
                                 <requireJavaVersion>
-                                    <version>[21,)</version>
+                                    <version>[${java.minimum},)</version>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.9,)</version>
@@ -236,10 +237,11 @@
     </build>
 
     <profiles>
-        <!-- The newest Crowd client, tested in CI ahead of the server upgrade. -->
+        <!-- The newest Crowd client, tested in CI ahead of the server upgrade. It only runs on Java 25. -->
         <profile>
             <id>crowd-next</id>
             <properties>
+                <java.minimum>25</java.minimum>
                 <crowd.version>8.0.0</crowd.version>
                 <jaxb.version>4.0.10</jaxb.version>
             </properties>
