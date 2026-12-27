@@ -701,7 +701,12 @@ public class CrowdPartition implements Partition {
 
     @Override
     public Subordinates getSubordinates(Entry entry) throws LdapException {
-        return null;
+        // ApacheDS reads the counts when a client asks for operational attributes ("+"),
+        // so null fails the whole search (error code 80)
+        Subordinates subordinates = new Subordinates();
+        subordinates.setNbChildren(0);
+        subordinates.setNbSubordinates(0);
+        return subordinates;
     }
 
     // The following methods are not supported by this partition, because it is
