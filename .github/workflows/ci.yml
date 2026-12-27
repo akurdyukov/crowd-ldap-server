@@ -58,7 +58,8 @@ jobs:
       - name: Check that the image starts
         run: |
           status=0
-          docker run --rm -e CROWD_URL=http://127.0.0.1:1/ crowd-ldap-server:test > start.log 2>&1 || status=$?
+          docker run --rm -e CROWD_URL=http://127.0.0.1:1/ -e CROWD_APP_NAME=ci -e CROWD_APP_PW=ci \
+            crowd-ldap-server:test > start.log 2>&1 || status=$?
           cat start.log
           test "$status" -eq 1
           grep -q 'Connection refused' start.log
