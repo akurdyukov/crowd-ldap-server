@@ -8,6 +8,7 @@ import org.apache.directory.api.ldap.model.schema.SchemaManager;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Translates between Crowd names and LDAP distinguished names.
@@ -44,10 +45,23 @@ final class CrowdNames {
      * {@code uid=<name>,ou=users,dc=crowd}.
      */
     Optional<String> userOf(Dn requested) throws LdapInvalidDnException {
+        return userOf(requested, Set.of(SchemaConstants.UID_AT_OID));
+    }
+
+    /**
+     * Returns the Crowd name of the user who logs in with a DN. Like {@link #userOf(Dn)}, but also accepts
+     * {@code cn=<name>,ou=users,dc=crowd}, which version 2 did and many clients are set up with. The name is
+     * the Crowd user name here as well, not the display name in the {@code cn} attribute.
+     */
+    Optional<String> loginOf(Dn requested) throws LdapInvalidDnException {
+        return userOf(requested, Set.of(SchemaConstants.UID_AT_OID, SchemaConstants.CN_AT_OID));
+    }
+
+    private Optional<String> userOf(Dn requested, Set<String> nameTypes) throws LdapInvalidDnException {
         Dn dn = new Dn(schemaManager, requested);
         boolean isUser = dn.size() == 3
                 && dn.getRdn().size() == 1
-                && SchemaConstants.UID_AT_OID.equals(dn.getRdn().getNormType())
+                && nameTypes.contains(dn.getRdn().getNormType())
                 && dn.getParent().equals(new Dn(schemaManager, USERS_DN));
         return isUser ? Optional.of(nameOf(dn)) : Optional.empty();
     }

@@ -82,13 +82,13 @@ Logs go to the console. Set `LOG_LEVEL=DEBUG` for more detail, or use your own L
 
 | Setting | Value |
 |---|---|
-| Bind DN | `uid=<user>,ou=users,dc=crowd` |
+| Bind DN | `uid=<user>,ou=users,dc=crowd` (`cn=<user>,...` works, too) |
 | User base | `ou=users,dc=crowd`, filter `(uid=<user>)` |
 | Group base | `ou=groups,dc=crowd`, filter `(member=uid=<user>,ou=users,dc=crowd)` |
 | Only members of a group | `(&(uid=<user>)(memberOf=cn=<group>,ou=groups,dc=crowd))` |
 
-Only DNs of exactly that form can bind. Start searches at the user or group base; searches from `dc=crowd` find
-nothing.
+Only DNs of exactly these two forms can bind; `<user>` is the Crowd user name in both. Start searches at the user or
+group base; searches from `dc=crowd` find nothing.
 
 - **Users** are found by `uid`. Conditions on other attributes are ignored, unless the filter mentions `memberOf`:
   then the whole filter has to match. A search by `gidNumber` finds no users.
@@ -123,7 +123,8 @@ mvn package -Pcrowd-next
 - Logs go only to the console, and `log4j.properties` is ignored.
 - Changes in Crowd appear after `cache.ttl.seconds`, without a restart.
 - `memberOf` conditions now also apply to searches below `ou=users,dc=crowd`. They used to be ignored there.
-- Bind DNs have to be `uid=<user>,ou=users,dc=crowd`. Any DN that began with the user name used to work.
+- Bind DNs have to be `uid=<user>,ou=users,dc=crowd` or `cn=<user>,ou=users,dc=crowd`. Any DN that began with the user
+  name used to work.
 - Group searches apply the whole filter. They used to look only at `member`.
 - Searches fail while Crowd is unavailable. They used to find nothing.
 - Results are no longer cut off at 100 entries.
