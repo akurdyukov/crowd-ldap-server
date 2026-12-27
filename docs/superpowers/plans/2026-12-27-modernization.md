@@ -16,7 +16,7 @@
 |---|---|---|
 | LDAP engine | Stay on ApacheDS | A port. UnboundID SDK is released more often, but means rewriting the server layer. |
 | Java | 21 LTS | Installed locally. Java 25 has not been tried. |
-| Crowd client | 5.2.11 by default; Maven profile `crowd-next` uses 8.0.0 | The server runs 5.2.4 and will move to the latest version soon. CI tests both, so the switch is a change of defaults. 5.2.11, 5.3.8, 6.3.7, 7.2.7 and 8.0.0 all gave no compile errors in Crowd calls. |
+| Crowd client | 5.2.11 by default; Maven profile `crowd-next` uses 8.0.0 | The server runs 5.2.4 and will move to the latest version soon. CI tests both. Client 8.0.0 only runs on Java 25, so that switch also moves the image to Java 25; 7.2.7 still runs on 21. |
 | Cache | Guava, 60 s default expiry | Guava already arrives with the Crowd client. ApacheDS bundles its own Caffeine classes, which would clash. |
 | Published artifact | Container image only | No Maven package or GitHub Release. |
 
@@ -507,5 +507,5 @@ git commit -m "docs: describe the Java 21 release and container image"
 ## When Crowd is upgraded
 
 1. Run a staging copy of the bridge, built with `-Pcrowd-next`, against the upgraded Crowd, and repeat the checks above.
-2. Set `crowd.version` to the release matching the server and `jaxb.version` to the matching 4.0 release. Remove the `crowd-next` profile and its CI matrix entry.
+2. Set `crowd.version` to the release matching the server and `jaxb.version` to the matching 4.0 release. For client 8.x also set `java.minimum` to 25 and move the `Dockerfile` images and CI to Java 25. Remove the `crowd-next` profile and its CI matrix entry.
 3. Release a new version.
