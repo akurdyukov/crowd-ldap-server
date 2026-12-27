@@ -145,6 +145,22 @@ class BindAndSearchTest {
         }
     }
 
+    /** As the Jenkins LDAP plugin does. */
+    @Test
+    void operationalAttributesCanBeRequested() throws Exception {
+        try (LDAPConnection connection = server.bindAs("alice", "secret")) {
+            SearchResultEntry user = connection.search(USERS, SearchScope.SUB, "(uid=alice)", "*", "+")
+                    .getSearchEntry("uid=alice,ou=users,dc=crowd");
+            assertThat(user.getAttributeValue("mail")).isEqualTo("alice@example.com");
+            assertThat(user.getAttributeValue("nbChildren")).isEqualTo("0");
+            assertThat(user.getAttributeValue("nbSubordinates")).isEqualTo("0");
+
+            assertThat(connection.search(GROUPS, SearchScope.SUB, "(cn=dev)", "*", "+").getEntryCount()).isEqualTo(1);
+            assertThat(connection.getEntry("uid=alice,ou=users,dc=crowd", "*", "+")).isNotNull();
+            assertThat(connection.getEntry(USERS, "*", "+")).isNotNull();
+        }
+    }
+
     private static SearchResult search(String base, String filter) throws Exception {
         try (LDAPConnection connection = server.bindAs("alice", "secret")) {
             return connection.search(base, SearchScope.SUB, filter);
