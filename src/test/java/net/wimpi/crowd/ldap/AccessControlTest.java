@@ -77,7 +77,10 @@ class AccessControlTest {
             "uid=admin,ou=system",
             "uid=alice,ou=system",
             "uid=alice,ou=groups,dc=crowd",
-            "cn=alice,ou=users,dc=crowd",
+            "cn=alice,ou=system",
+            "cn=alice,ou=groups,dc=crowd",
+            "cn=Alice Smith,ou=users,dc=crowd",
+            "sn=alice,ou=users,dc=crowd",
             "uid=alice+cn=bob,ou=users,dc=crowd",
             "mail=alice,uid=bob,ou=users,dc=crowd"})
     void onlyUserEntriesCanBind(String dn) throws Exception {
@@ -86,6 +89,32 @@ class AccessControlTest {
             assertThat(refused).isNotNull();
             assertThat(refused.getResultCode()).isEqualTo(ResultCode.INVALID_CREDENTIALS);
         }
+    }
+
+    @Test
+    void userNameAsCnCanBindAndSearch() throws Exception {
+        try (LDAPConnection connection = server.connect()) {
+            assertThat(connection.bind("cn=alice,ou=users,dc=crowd", "secret").getResultCode())
+                    .isEqualTo(ResultCode.SUCCESS);
+            assertThat(connection.search(USERS, SearchScope.SUB, "(uid=bob)").getSearchEntries())
+                    .extracting(SearchResultEntry::getDN).containsExactly("uid=bob," + USERS);
+        }
+    }
+
+    @Test
+    void userNameAsCnNeedsThePassword() throws Exception {
+        try (LDAPConnection connection = server.connect()) {
+            LDAPException refused = catchThrowableOfType(LDAPException.class,
+                    () -> connection.bind("cn=alice,ou=users,dc=crowd", "wrong"));
+            assertThat(refused).isNotNull();
+            assertThat(refused.getResultCode()).isEqualTo(ResultCode.INVALID_CREDENTIALS);
+        }
+    }
+
+    /** Only logins accept cn=. Entries and members keep their uid= names. */
+    @Test
+    void userNameAsCnNamesNoMember() throws Exception {
+        assertThat(dns(GROUPS, SearchScope.SUB, "(member=cn=bob," + USERS + ")")).isEmpty();
     }
 
     @Test
