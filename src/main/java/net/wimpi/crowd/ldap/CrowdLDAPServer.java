@@ -174,7 +174,7 @@ public class CrowdLDAPServer {
      *
      * @throws Exception if initialization fails.
      */
-    private static CrowdClient connectToCrowd(Properties crowdConfig) throws Exception {
+    static CrowdClient connectToCrowd(Properties crowdConfig) throws Exception {
         CrowdClient client = new RestCrowdClientFactory()
                 .newInstance(ClientPropertiesImpl.newInstanceFromProperties(crowdConfig));
         client.testConnection();
@@ -278,9 +278,7 @@ public class CrowdLDAPServer {
      */
     public void start() throws Exception {
         server = new LdapServer();
-        int serverPort = Integer.parseInt(serverConfig.getProperty(CONFIG_KEY_PORT, "10389"));
-
-        Transport t = new TcpTransport(serverPort);
+        Transport t = new TcpTransport(port());
 
         // SSL Support
         boolean sslEnabled = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_SSLENABLE, "false"));
@@ -298,6 +296,10 @@ public class CrowdLDAPServer {
         server.setTransports(t);
         server.setDirectoryService(service);
         server.start();
+    }
+
+    private int port() {
+        return Integer.parseInt(serverConfig.getProperty(CONFIG_KEY_PORT, "10389").trim());
     }
 
     /**
@@ -335,42 +337,35 @@ public class CrowdLDAPServer {
     public static void main(String[] args) {
         try {
             File confDir = new File("etc");
-
             log.info("Configuration directory: {}", confDir.getAbsolutePath());
+            Properties serverConfig = ServerConfig.load(
+                    new File(confDir, "crowd-ldap-server.properties"), System.getenv(), System.getProperties());
+            Properties crowdConfig = ServerConfig.load(
+                    new File(confDir, "crowd.properties"), System.getenv(), System.getProperties());
 
-            // Server Configuration
-            Properties serverConfig = new Properties();
-            File f2 = new File(confDir, "crowd-ldap-server.properties");
-            serverConfig.load(new FileReader(f2));
-            // System properties can override
-            serverConfig.putAll(System.getProperties());
-            log.info("Starting up CrowdLDAP Server");
+            CrowdClient crowdClient = connectToCrowd(crowdConfig);
+
+            // Emptied, not recreated: the server may own this directory but not its parent.
             File workDir = new File("work");
-            if (workDir.exists()) {
-                FileUtils.deleteDirectory(workDir);
-            }
-
-            if (!workDir.mkdirs()) {
-                log.error("Cannot create working directory");
-            }
-
+            FileUtils.forceMkdir(workDir);
+            FileUtils.cleanDirectory(workDir);
             log.info("Working directory: {}", workDir.getAbsolutePath());
 
-            // Create the server
-            Properties crowdConfig = new Properties();
-            crowdConfig.load(new FileReader(new File(confDir, "crowd.properties")));
-            // System properties can override
-            crowdConfig.putAll(System.getProperties());
-            CrowdLDAPServer clds = new CrowdLDAPServer(workDir, serverConfig, connectToCrowd(crowdConfig));
-
-            // Start the server
-            clds.start();
-            log.info("Starting directory listener...");
+            CrowdLDAPServer server = new CrowdLDAPServer(workDir, serverConfig, crowdClient);
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    server.stop();
+                } catch (Exception e) {
+                    log.error("Shutdown failed", e);
+                }
+            }, "shutdown"));
+            server.start();
+            log.info("Listening for LDAP connections on port {}", server.port());
         } catch (Exception e) {
-            log.error("main()", e);
+            log.error("Startup failed", e);
+            System.exit(1);
         }
     }
-
 
     private static final String CONFIG_KEY_PORT = "listener.port";
     private static final String CONFIG_KEY_SSLENABLE = "ssl.enabled";
