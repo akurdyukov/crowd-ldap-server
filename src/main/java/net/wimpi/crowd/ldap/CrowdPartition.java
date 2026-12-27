@@ -266,8 +266,7 @@ public class CrowdPartition implements Partition {
 
         try {
             // 1. Obtain from Crowd
-            Rdn rdn = dn.getRdn(0);
-            String user = rdn.getAva().getValue().getNormalized();
+            String user = CrowdNames.nameOf(dn);
 
             User u = crowdClient.getUser(user);
             UserWithAttributes uu = crowdClient.getUserWithAttributes(user);
@@ -343,8 +342,7 @@ public class CrowdPartition implements Partition {
 
         try {
             // 1. Obtain from crowd
-            Rdn rdn = dn.getRdn(0);
-            String group = rdn.getAva().getValue().getNormalized();
+            String group = CrowdNames.nameOf(dn);
 
             Group g = crowdClient.getGroup(group);
             List<String> users = crowdClient.getNamesOfUsersOfGroup(group, 0, Integer.MAX_VALUE);
@@ -424,17 +422,11 @@ public class CrowdPartition implements Partition {
             log.debug("Prefix={}", prefix);
 
             if (isCrowdUsers(prefix)) {
-                Rdn rdn = dn.getRdn(2);
-                String user = rdn.getAva().getValue().getNormalized();
-                log.debug("user={}", user);
                 Entry userEntry = createUserEntry(dn);
                 return (userEntry != null);
             }
 
             if (isCrowdGroups(prefix)) {
-                Rdn rdn = dn.getRdn(2);
-                String group = rdn.getAva().getValue().getNormalized();
-                log.debug("group={}", group);
                 Entry groupEntry = createGroupEntry(dn);
                 return (groupEntry != null);
             }
@@ -531,7 +523,7 @@ public class CrowdPartition implements Partition {
         Entry se = ctx.getEntry();
 
         if (se == null) {
-            String name = dn.getRdn(0).getAva().getValue().getNormalized();
+            String name = CrowdNames.nameOf(dn);
             log.debug("Name={}", name);
             if ("crowd".equals(name)) {
                 return new EntryFilteringCursorImpl(new EmptyCursor<>(), ctx, this.schemaManager);

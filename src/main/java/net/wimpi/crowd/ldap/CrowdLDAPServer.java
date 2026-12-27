@@ -53,7 +53,7 @@ import java.util.*;
 
 /**
  * Main application taking care for setup and starting the embedded Apache Directory Server
- * (version 1.5.7).
+ * in front of Atlassian Crowd.
  * <p/>
  * This code is partially derived from the embedded ApacheDS sample code.
  *
@@ -64,62 +64,45 @@ public class CrowdLDAPServer {
     private static final Logger log = LoggerFactory.getLogger(CrowdLDAPServer.class);
 
     // Server Configuration
-    private Properties serverConfig;
+    private final Properties serverConfig;
+    private final CrowdClient crowdClient;
     // Directory Service
     private DirectoryService service;
-    // Crowd Configuration
-    private Properties crowdConfig;
-    private CrowdClient crowdClient;
+    private LdapServer server;
     // AD memberOf Emulation
-    private boolean emulateADmemberOf = false;
-    private boolean includeNested = false;
+    private final boolean emulateADmemberOf;
+    private final boolean includeNested;
 
-    private String gidCn;
-    private String gidOu;
-    private String gidDc;
-    private Integer gid;
+    private final String gidCn;
+    private final String gidOu;
+    private final String gidDc;
+    private final Integer gid;
 
-    private File workDir = null;
+    private final File workDir;
 
     /**
-     * Creates a new instance of the  CrowdLDAPServer.
-     * Loads the configuration and prepares the Crowd Client side.
+     * Creates a new instance of the CrowdLDAPServer and prepares its directory service.
      *
      * @param workDir      the working directory.
-     * @param confDir      the configuration directory.
      * @param serverConfig server configuration as properties.
-     * @throws Exception if configuration loading or crowd client setup did not work.
+     * @param crowdClient  the client for the Crowd server that holds users and groups.
+     * @throws Exception if the directory service cannot be set up.
      */
-    public CrowdLDAPServer(File workDir, File confDir, Properties serverConfig) throws Exception {
+    public CrowdLDAPServer(File workDir, Properties serverConfig, CrowdClient crowdClient) throws Exception {
         this.workDir = workDir;
+        this.serverConfig = serverConfig;
+        this.crowdClient = crowdClient;
 
-        try {
-            this.serverConfig = serverConfig;
-            emulateADmemberOf = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_EMULATE_MEMBEROF, "false"));
-            includeNested = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_INCLUDE_NESTED, "false"));
+        emulateADmemberOf = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_EMULATE_MEMBEROF, "false"));
+        includeNested = Boolean.parseBoolean(serverConfig.getProperty(CONFIG_KEY_INCLUDE_NESTED, "false"));
 
-            String gidString = serverConfig.getProperty(MEMBER_OF_GID, null);
-            if (gidString != null) {
-                gid = Integer.parseInt(gidString);
-            }
-            gidCn = serverConfig.getProperty(MEMBER_OF_GID_CN, "false");
-            gidDc = serverConfig.getProperty(MEMBER_OF_GID_DC, "false");
-            gidOu = serverConfig.getProperty(MEMBER_OF_GID_OU, "false");
+        String gidString = serverConfig.getProperty(MEMBER_OF_GID);
+        gid = gidString == null ? null : Integer.valueOf(gidString.trim());
+        gidCn = serverConfig.getProperty(MEMBER_OF_GID_CN, "false");
+        gidDc = serverConfig.getProperty(MEMBER_OF_GID_DC, "false");
+        gidOu = serverConfig.getProperty(MEMBER_OF_GID_OU, "false");
 
-            log.debug("Loading configuration.");
-            crowdConfig = new Properties();
-            File f = new File(confDir, "crowd.properties");
-            crowdConfig.load(new FileReader(f));
-            // System properties can override
-            crowdConfig.putAll(System.getProperties());
-            initCrowdClient();
-        } catch (Exception ex) {
-            log.error("CrowdLDAPServer(File,File)", ex);
-        }
-
-
-        this.createNewLoaders();
-
+        createNewLoaders();
         initDirectoryService();
     }
 
@@ -183,17 +166,15 @@ public class CrowdLDAPServer {
 
 
     /**
-     * Initializes the Crowd client side.
+     * Creates the Crowd client and checks that it can reach the server.
      *
      * @throws Exception if initialization fails.
      */
-    private void initCrowdClient() throws Exception {
-        // Prepare Crowd access
-        ClientPropertiesImpl crowdClientProperties = ClientPropertiesImpl.newInstanceFromProperties(crowdConfig);
-
-        // Create Crowd Client
-        crowdClient = new RestCrowdClientFactory().newInstance(crowdClientProperties);
-        crowdClient.testConnection();
+    private static CrowdClient connectToCrowd(Properties crowdConfig) throws Exception {
+        CrowdClient client = new RestCrowdClientFactory()
+                .newInstance(ClientPropertiesImpl.newInstanceFromProperties(crowdConfig));
+        client.testConnection();
+        return client;
     }
 
 
@@ -291,8 +272,8 @@ public class CrowdLDAPServer {
      *
      * @throws Exception if starting the LDAP server does not work.
      */
-    private void startServer() throws Exception {
-        LdapServer server = new LdapServer();
+    public void start() throws Exception {
+        server = new LdapServer();
         int serverPort = Integer.parseInt(serverConfig.getProperty(CONFIG_KEY_PORT, "10389"));
 
         Transport t = new TcpTransport(serverPort);
@@ -313,6 +294,18 @@ public class CrowdLDAPServer {
         server.setTransports(t);
         server.setDirectoryService(service);
         server.start();
+    }
+
+    /**
+     * Stops the listener and the directory service.
+     *
+     * @throws Exception if the directory service does not shut down cleanly.
+     */
+    public void stop() throws Exception {
+        if (server != null) {
+            server.stop();
+        }
+        service.shutdown();
     }
 
 
@@ -360,10 +353,14 @@ public class CrowdLDAPServer {
             log.info("Working directory: {}", workDir.getAbsolutePath());
 
             // Create the server
-            CrowdLDAPServer clds = new CrowdLDAPServer(workDir, confDir, serverConfig);
+            Properties crowdConfig = new Properties();
+            crowdConfig.load(new FileReader(new File(confDir, "crowd.properties")));
+            // System properties can override
+            crowdConfig.putAll(System.getProperties());
+            CrowdLDAPServer clds = new CrowdLDAPServer(workDir, serverConfig, connectToCrowd(crowdConfig));
 
             // Start the server
-            clds.startServer();
+            clds.start();
             log.info("Starting directory listener...");
         } catch (Exception e) {
             log.error("main()", e);

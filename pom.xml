@@ -23,6 +23,8 @@
         <slf4j.version>2.0.20</slf4j.version>
         <logback.version>1.6.10</logback.version>
         <apacheds.version>2.0.0.AM27</apacheds.version>
+        <!-- The version ApacheDS is built with. -->
+        <directory-api.version>2.1.5</directory-api.version>
         <commons-io.version>2.22.0</commons-io.version>
         <commons-logging.version>1.2</commons-logging.version>
         <jetbrains-annotations.version>26.1.0</jetbrains-annotations.version>
@@ -35,16 +37,43 @@
     </properties>
 
     <dependencies>
-        <!-- Must stay first: apacheds-all bundles an older copy of the SLF4J API. -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
             <version>${slf4j.version}</version>
         </dependency>
+        <!-- Individual modules, not apacheds-all: that jar bundles old copies of SLF4J, JUnit and others. -->
         <dependency>
             <groupId>org.apache.directory.server</groupId>
-            <artifactId>apacheds-all</artifactId>
+            <artifactId>apacheds-protocol-ldap</artifactId>
             <version>${apacheds.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.directory.server</groupId>
+            <artifactId>apacheds-core</artifactId>
+            <version>${apacheds.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.directory.server</groupId>
+            <artifactId>apacheds-interceptors-authn</artifactId>
+            <version>${apacheds.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.directory.server</groupId>
+            <artifactId>apacheds-jdbm-partition</artifactId>
+            <version>${apacheds.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.directory.server</groupId>
+            <artifactId>apacheds-ldif-partition</artifactId>
+            <version>${apacheds.version}</version>
+        </dependency>
+        <!-- Found by ApacheDS at runtime through reflection. -->
+        <dependency>
+            <groupId>org.apache.directory.api</groupId>
+            <artifactId>api-ldap-codec-standalone</artifactId>
+            <version>${directory-api.version}</version>
+            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>com.atlassian.crowd</groupId>
@@ -166,12 +195,6 @@
                                 <exclude>META-INF/*.SF</exclude>
                                 <exclude>META-INF/*.DSA</exclude>
                                 <exclude>META-INF/*.RSA</exclude>
-                            </excludes>
-                        </filter>
-                        <filter>
-                            <artifact>org.apache.directory.server:apacheds-all</artifact>
-                            <excludes>
-                                <exclude>org/slf4j/**</exclude>
                             </excludes>
                         </filter>
                     </filters>

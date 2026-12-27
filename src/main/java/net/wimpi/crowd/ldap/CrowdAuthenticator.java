@@ -34,7 +34,7 @@ public class CrowdAuthenticator extends AbstractAuthenticator {
   }//constructor
 
   public LdapPrincipal authenticate(BindOperationContext ctx) throws LdapException {
-    String user = ctx.getDn().getRdn(0).getAva().getValue().getNormalized();
+    String user = CrowdNames.nameOf(ctx.getDn());
     String pass = new String(ctx.getCredentials(), StandardCharsets.UTF_8);
 
     try {
