@@ -25,6 +25,7 @@
         <apacheds.version>2.0.0.AM27</apacheds.version>
         <!-- The version ApacheDS is built with. -->
         <directory-api.version>2.1.5</directory-api.version>
+        <guava.version>33.2.1-jre</guava.version>
         <commons-io.version>2.22.0</commons-io.version>
         <commons-logging.version>1.2</commons-logging.version>
         <jetbrains-annotations.version>26.1.0</jetbrains-annotations.version>
@@ -79,6 +80,11 @@
             <groupId>com.atlassian.crowd</groupId>
             <artifactId>crowd-integration-client-rest</artifactId>
             <version>${crowd.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+            <version>${guava.version}</version>
         </dependency>
         <dependency>
             <groupId>commons-io</groupId>

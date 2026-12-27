@@ -6,7 +6,8 @@ import com.atlassian.crowd.model.user.UserWithAttributes;
 import com.atlassian.crowd.search.query.entity.restriction.*;
 import com.atlassian.crowd.search.query.entity.restriction.constants.UserTermKeys;
 import com.atlassian.crowd.service.client.CrowdClient;
-import net.wimpi.crowd.ldap.util.LRUCacheMap;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import org.apache.directory.api.ldap.model.constants.SchemaConstants;
 import org.apache.directory.api.ldap.model.cursor.EmptyCursor;
 import org.apache.directory.api.ldap.model.cursor.ListCursor;
@@ -35,6 +36,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -64,7 +66,8 @@ public class CrowdPartition implements Partition {
 
     private String id;
     private AtomicBoolean initialized;
-    private LRUCacheMap<String, Entry> entryCache;
+    /** Users and groups loaded from Crowd, by normalized DN. */
+    private final Cache<String, Entry> entryCache;
 
     private SchemaManager schemaManager;
     private CrowdNames names;
@@ -74,9 +77,9 @@ public class CrowdPartition implements Partition {
     private Entry crowdGroupsEntry;
     private Entry crowdUsersEntry;
 
-    public CrowdPartition(CrowdClient client, boolean emulateADMemberOf, boolean includeNested, String mgidcn, String mgiddc, String mgidou, Integer mgid) {
+    public CrowdPartition(CrowdClient client, boolean emulateADMemberOf, boolean includeNested, String mgidcn, String mgiddc, String mgidou, Integer mgid, Duration cacheTtl) {
         crowdClient = client;
-        entryCache = new LRUCacheMap<>(300);
+        entryCache = CacheBuilder.newBuilder().maximumSize(300).expireAfterWrite(cacheTtl).build();
         initialized = new AtomicBoolean(false);
         emulateADmemberOf = emulateADMemberOf;
         this.includeNested = includeNested;
@@ -254,7 +257,7 @@ public class CrowdPartition implements Partition {
 
     @Nullable
     private Entry createUserEntry(Dn dn) {
-        Entry cached = entryCache.get(dn.getName());
+        Entry cached = entryCache.getIfPresent(dn.getNormName());
         if (cached != null) {
             return cached;
         }
@@ -297,7 +300,7 @@ public class CrowdPartition implements Partition {
             }
 
             log.debug("Loaded {}", userEntry);
-            entryCache.put(dn.getName(), userEntry);
+            entryCache.put(dn.getNormName(), userEntry);
             return userEntry;
         } catch (Exception ex) {
             log.debug("createUserEntry()", ex);
@@ -307,7 +310,7 @@ public class CrowdPartition implements Partition {
 
     @Nullable
     private Entry createGroupEntry(Dn dn) {
-        Entry cached = entryCache.get(dn.getName());
+        Entry cached = entryCache.getIfPresent(dn.getNormName());
         if (cached != null) {
             return cached;
         }
@@ -327,7 +330,7 @@ public class CrowdPartition implements Partition {
                 groupEntry.add(SchemaConstants.MEMBER_AT, names.user(user).getName());
             }
 
-            entryCache.put(dn.getName(), groupEntry);
+            entryCache.put(dn.getNormName(), groupEntry);
             return groupEntry;
         } catch (Exception ex) {
             log.debug("createGroupEntry()", ex);

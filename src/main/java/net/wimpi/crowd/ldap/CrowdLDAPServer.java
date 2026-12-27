@@ -49,6 +49,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.text.MessageFormat;
+import java.time.Duration;
 import java.util.*;
 
 /**
@@ -77,6 +78,7 @@ public class CrowdLDAPServer {
     private final String gidOu;
     private final String gidDc;
     private final Integer gid;
+    private final Duration cacheTtl;
 
     private final File workDir;
 
@@ -101,6 +103,8 @@ public class CrowdLDAPServer {
         gidCn = serverConfig.getProperty(MEMBER_OF_GID_CN, "false");
         gidDc = serverConfig.getProperty(MEMBER_OF_GID_DC, "false");
         gidOu = serverConfig.getProperty(MEMBER_OF_GID_OU, "false");
+
+        cacheTtl = Duration.ofSeconds(Long.parseLong(serverConfig.getProperty(CONFIG_KEY_CACHE_TTL, "60").trim()));
 
         createNewLoaders();
         initDirectoryService();
@@ -316,7 +320,7 @@ public class CrowdLDAPServer {
      */
     private void addCrowdPartition() throws Exception {
         CrowdPartition partition = new CrowdPartition(crowdClient, emulateADmemberOf, includeNested,
-                gidCn, gidDc, gidOu, gid);
+                gidCn, gidDc, gidOu, gid, cacheTtl);
         partition.setId("crowd");
         partition.setSchemaManager(service.getSchemaManager());
         partition.initialize();
@@ -373,6 +377,8 @@ public class CrowdLDAPServer {
 
     private static final String CONFIG_KEY_KEYSTORE = "ssl.keystore";
     private static final String CONFIG_KEY_CERTIFICATEPASSWD = "ssl.certificate.password";
+
+    private static final String CONFIG_KEY_CACHE_TTL = "cache.ttl.seconds";
 
     private static final String CONFIG_KEY_EMULATE_MEMBEROF = "emulate.ad.memberof";
     private static final String CONFIG_KEY_INCLUDE_NESTED = "emulate.ad.include.nested";
