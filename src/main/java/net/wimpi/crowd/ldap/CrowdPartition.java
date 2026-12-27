@@ -20,12 +20,14 @@ import org.apache.directory.api.ldap.model.filter.*;
 import org.apache.directory.api.ldap.model.name.Dn;
 import org.apache.directory.api.ldap.model.name.Rdn;
 import org.apache.directory.api.ldap.model.schema.SchemaManager;
-import org.apache.directory.server.core.api.CacheService;
 import org.apache.directory.server.core.api.entry.ClonedServerEntry;
 import org.apache.directory.server.core.api.filtering.EntryFilteringCursor;
 import org.apache.directory.server.core.api.filtering.EntryFilteringCursorImpl;
 import org.apache.directory.server.core.api.interceptor.context.*;
 import org.apache.directory.server.core.api.partition.Partition;
+import org.apache.directory.server.core.api.partition.PartitionReadTxn;
+import org.apache.directory.server.core.api.partition.PartitionTxn;
+import org.apache.directory.server.core.api.partition.PartitionWriteTxn;
 import org.apache.directory.server.core.api.partition.Subordinates;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -176,7 +178,8 @@ public class CrowdPartition implements Partition {
         return initialized.get();
     }
 
-    public void destroy() throws Exception {
+    @Override
+    public void destroy(PartitionTxn partitionTxn) throws LdapException {
         log.info("destroying partition");
         crowdClient.shutdown();
     }
@@ -264,7 +267,7 @@ public class CrowdPartition implements Partition {
         try {
             // 1. Obtain from Crowd
             Rdn rdn = dn.getRdn(0);
-            String user = rdn.getNormValue();
+            String user = rdn.getAva().getValue().getNormalized();
 
             User u = crowdClient.getUser(user);
             UserWithAttributes uu = crowdClient.getUserWithAttributes(user);
@@ -341,7 +344,7 @@ public class CrowdPartition implements Partition {
         try {
             // 1. Obtain from crowd
             Rdn rdn = dn.getRdn(0);
-            String group = rdn.getNormValue();
+            String group = rdn.getAva().getValue().getNormalized();
 
             Group g = crowdClient.getGroup(group);
             List<String> users = crowdClient.getNamesOfUsersOfGroup(group, 0, Integer.MAX_VALUE);
@@ -414,7 +417,7 @@ public class CrowdPartition implements Partition {
         if (dnSize == 3) {
             Dn prefix = dn.getParent();
             try {
-                prefix.apply(schemaManager);
+                prefix = new Dn(schemaManager, prefix);
             } catch (Exception ex) {
                 log.error("hasEntry()", ex);
             }
@@ -422,7 +425,7 @@ public class CrowdPartition implements Partition {
 
             if (isCrowdUsers(prefix)) {
                 Rdn rdn = dn.getRdn(2);
-                String user = rdn.getNormValue();
+                String user = rdn.getAva().getValue().getNormalized();
                 log.debug("user={}", user);
                 Entry userEntry = createUserEntry(dn);
                 return (userEntry != null);
@@ -430,7 +433,7 @@ public class CrowdPartition implements Partition {
 
             if (isCrowdGroups(prefix)) {
                 Rdn rdn = dn.getRdn(2);
-                String group = rdn.getNormValue();
+                String group = rdn.getAva().getValue().getNormalized();
                 log.debug("group={}", group);
                 Entry groupEntry = createGroupEntry(dn);
                 return (groupEntry != null);
@@ -528,7 +531,7 @@ public class CrowdPartition implements Partition {
         Entry se = ctx.getEntry();
 
         if (se == null) {
-            String name = dn.getRdn(0).getNormValue();
+            String name = dn.getRdn(0).getAva().getValue().getNormalized();
             log.debug("Name={}", name);
             if ("crowd".equals(name)) {
                 return new EntryFilteringCursorImpl(new EmptyCursor<>(), ctx, this.schemaManager);
@@ -680,27 +683,32 @@ public class CrowdPartition implements Partition {
     }
 
     @Override
-    public void dumpIndex(OutputStream outputStream, String s) throws IOException {
+    public void dumpIndex(PartitionTxn partitionTxn, OutputStream outputStream, String s) throws IOException {
 
     }
 
     @Override
-    public void setCacheService(CacheService cacheService) {
-
+    public PartitionReadTxn beginReadTransaction() {
+        return new PartitionReadTxn();
     }
 
     @Override
-    public String getContextCsn() {
+    public PartitionWriteTxn beginWriteTransaction() {
+        throw new UnsupportedOperationException(MODIFICATION_NOT_ALLOWED_MSG);
+    }
+
+    @Override
+    public String getContextCsn(PartitionTxn partitionTxn) {
         return null;
     }
 
     @Override
-    public void saveContextCsn() throws Exception {
+    public void saveContextCsn(PartitionTxn partitionTxn) throws LdapException {
 
     }
 
     @Override
-    public Subordinates getSubordinates(Entry entry) throws LdapException {
+    public Subordinates getSubordinates(PartitionTxn partitionTxn, Entry entry) throws LdapException {
         return null;
     }
 

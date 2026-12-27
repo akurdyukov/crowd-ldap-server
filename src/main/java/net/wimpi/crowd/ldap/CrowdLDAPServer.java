@@ -44,7 +44,6 @@ import org.apache.directory.server.ldap.LdapServer;
 import org.apache.directory.server.ldap.handlers.extended.StartTlsHandler;
 import org.apache.directory.server.protocol.shared.transport.TcpTransport;
 import org.apache.directory.server.protocol.shared.transport.Transport;
-import org.apache.log4j.PropertyConfigurator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -339,12 +338,6 @@ public class CrowdLDAPServer {
     public static void main(String[] args) {
         try {
             File confDir = new File("etc");
-
-            // Configure Logging
-            Properties logConfig = new Properties();
-            File f1 = new File(confDir, "log4j.properties");
-            logConfig.load(new FileReader(f1));
-            PropertyConfigurator.configure(logConfig);
 
             log.info("Configuration directory: {}", confDir.getAbsolutePath());
 
